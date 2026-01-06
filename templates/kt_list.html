@@ -1,0 +1,395 @@
+{% extends "base.html" %}
+
+{% block title %}All KTs - BrainChain{% endblock %}
+
+{% block content %}
+<div class="kt-list-container">
+    <div class="list-header">
+        <h1>All Knowledge Transfers</h1>
+        <a href="/kt/new" class="btn-primary">+ New KT</a>
+    </div>
+    
+    <div class="bulk-actions-bar" id="bulkActionsBar">
+        <label class="bulk-select-all">
+            <input type="checkbox" id="selectAllCheckbox" onclick="toggleSelectAll()">
+            Select All
+        </label>
+        <span class="selected-count">0 selected</span>
+        <div class="bulk-actions-buttons">
+            <button class="btn-danger" onclick="deleteSelectedKTs()">Delete Selected</button>
+            <button class="btn-secondary" onclick="askBulkQuestion(true)">Ask AI About Selected</button>
+            <button class="btn-secondary" onclick="askBulkQuestion(false)">Ask AI (All KTs)</button>
+        </div>
+    </div>
+    
+    <div class="filters">
+        <input type="text" id="searchInput" placeholder="Search KTs..." class="search-input">
+        <select id="projectFilter" class="filter-select">
+            <option value="">All Projects</option>
+        </select>
+        <select id="categoryFilter" class="filter-select">
+            <option value="">All Categories</option>
+        </select>
+        <select id="sortSelect" class="filter-select">
+            <option value="recent">Most Recent</option>
+            <option value="old">Oldest First</option>
+            <option value="project">By Project</option>
+            <option value="title">By Title</option>
+        </select>
+        <button onclick="applyFilters()" class="btn-secondary">Apply Filters</button>
+    </div>
+    
+    <div id="aiResponseSection" class="ai-response-section" style="display: none;">
+        <div class="ai-response-header">
+            <h3>AI Response</h3>
+            <button class="btn-secondary btn-sm" onclick="closeAiResponse()">Close</button>
+        </div>
+        <div class="ai-response-question">
+            <strong>Question:</strong> <span id="aiQuestionText"></span>
+        </div>
+        <div class="ai-response-answer" id="aiAnswerText"></div>
+    </div>
+    
+    <div id="ktList" class="kt-list">
+        <p>Loading...</p>
+    </div>
+</div>
+
+<script>
+    let allKTs = [];
+    let projects = [];
+    let categories = [];
+    
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+    
+    async function loadKTs() {
+        try {
+            if (typeof api === 'undefined' && typeof window.api === 'undefined') {
+                throw new Error('API client not ready yet. Please wait a moment and retry.');
+            }
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await apiClient.getAllKTs();
+            
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({ error: `HTTP ${response.status}: ${response.statusText}` }));
+                throw new Error(errorData.error || `Failed to load KTs: ${response.status}`);
+            }
+            
+            const data = await response.json();
+            allKTs = data.kts || [];
+            
+            projects = [...new Set(allKTs.map(kt => kt.project).filter(p => p))];
+            categories = [...new Set(allKTs.map(kt => kt.category).filter(c => c))];
+            
+            const projectFilter = document.getElementById('projectFilter');
+            projectFilter.innerHTML = '<option value="">All Projects</option>' + 
+                projects.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+            
+            const categoryFilter = document.getElementById('categoryFilter');
+            categoryFilter.innerHTML = '<option value="">All Categories</option>' + 
+                categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+            
+            displayKTs(allKTs);
+        } catch (error) {
+            console.error('Error loading KTs:', error);
+            document.getElementById('ktList').innerHTML = `
+                <div class="error-message" style="padding: 2rem;">
+                    <h3>Error Loading KTs</h3>
+                    <p>${escapeHtml(error.message || 'Unknown error occurred')}</p>
+                    <button onclick="loadKTs()" class="btn-primary" style="margin-top: 1rem;">Retry</button>
+                </div>
+            `;
+        }
+    }
+    
+    function getSummaryPreview(kt, length = 200) {
+        if (!kt) return '';
+        if (kt.ai_summary_parsed && kt.ai_summary_parsed.summary) {
+            return kt.ai_summary_parsed.summary.substring(0, length);
+        }
+        if (typeof kt.ai_summary === 'string') {
+            try {
+                const parsed = JSON.parse(kt.ai_summary);
+                if (parsed && parsed.summary) {
+                    return String(parsed.summary).substring(0, length);
+                }
+            } catch (e) {
+                return kt.ai_summary.substring(0, length);
+            }
+            return kt.ai_summary.substring(0, length);
+        }
+        return '';
+    }
+    
+    function displayKTs(kts) {
+        const ktList = document.getElementById('ktList');
+        if (!kts || kts.length === 0) {
+            ktList.innerHTML = '<p>No KTs found. <a href="/kt/new">Create your first KT</a></p>';
+            return;
+        }
+        
+        ktList.innerHTML = kts.map(kt => {
+            const actionCount = Array.isArray(kt.action_items) ? kt.action_items.length : 0;
+            const badgeClass = actionCount ? 'kt-card-badge' : 'kt-card-badge kt-card-badge--empty';
+            const summaryText = getSummaryPreview(kt);
+            const summaryHtml = summaryText ? `<p class="kt-summary">${escapeHtml(summaryText)}...</p>` : '';
+            return `
+            <div class="kt-card">
+                <label class="kt-select-checkbox">
+                    <input type="checkbox" value="${kt.id}" onchange="toggleSelection(this)">
+                    <span></span>
+                </label>
+                <div class="kt-card-header">
+                    <h3><a href="/kt/${kt.id}" onclick="event.preventDefault(); window.location.href='/kt/${kt.id}';">${escapeHtml(kt.title || 'Untitled')}</a></h3>
+                    <div class="kt-card-header-meta">
+                        <span class="${badgeClass}" title="${actionCount} action item(s)">${actionCount}</span>
+                        <span class="kt-date">${kt.created_at ? new Date(kt.created_at).toLocaleDateString() : 'N/A'}</span>
+                    </div>
+                </div>
+                <p class="kt-meta">
+                    ${kt.project ? `<span>Project: ${escapeHtml(kt.project)}</span>` : ''}
+                    ${kt.category ? `<span>Category: ${escapeHtml(kt.category)}</span>` : ''}
+                    ${kt.tags && kt.tags.length > 0 ? `<span>Tags: ${kt.tags.map(t => escapeHtml(t)).join(', ')}</span>` : ''}
+                </p>
+                ${summaryHtml}
+                ${actionCount > 0 ? `<p class="kt-actions">${actionCount} action item(s)</p>` : ''}
+            </div>
+        `;
+        }).join('');
+    }
+    
+    function applyFilters() {
+        const search = document.getElementById('searchInput').value.toLowerCase();
+        const project = document.getElementById('projectFilter').value;
+        const category = document.getElementById('categoryFilter').value;
+        const sort = document.getElementById('sortSelect').value;
+        
+        let filtered = allKTs.filter(kt => {
+            const matchesSearch = !search || 
+                kt.title.toLowerCase().includes(search) ||
+                (kt.raw_content && kt.raw_content.toLowerCase().includes(search)) ||
+                (kt.ai_summary && kt.ai_summary.toLowerCase().includes(search));
+            const matchesProject = !project || kt.project === project;
+            const matchesCategory = !category || kt.category === category;
+            return matchesSearch && matchesProject && matchesCategory;
+        });
+        
+        if (sort === 'recent') {
+            filtered.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+        } else if (sort === 'old') {
+            filtered.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+        } else if (sort === 'project') {
+            filtered.sort((a, b) => (a.project || '').localeCompare(b.project || ''));
+        } else if (sort === 'title') {
+            filtered.sort((a, b) => a.title.localeCompare(b.title));
+        }
+        
+        displayKTs(filtered);
+    }
+    
+    let selectedKts = new Set();
+    let lastSelectedId = null;
+    
+    function toggleSelection(checkbox) {
+        const id = parseInt(checkbox.value, 10);
+        if (checkbox.checked) {
+            selectedKts.add(id);
+            lastSelectedId = id;
+        } else {
+            selectedKts.delete(id);
+        }
+        updateSelectionUI();
+    }
+    
+    function toggleSelectAll() {
+        const master = document.getElementById('selectAllCheckbox');
+        const checkboxes = document.querySelectorAll('.kt-select-checkbox input[type="checkbox"]');
+        if (master.checked) {
+            selectedKts = new Set(Array.from(checkboxes).map(cb => parseInt(cb.value, 10)));
+            lastSelectedId = null;
+        } else {
+            selectedKts.clear();
+            lastSelectedId = null;
+        }
+        checkboxes.forEach(cb => { cb.checked = master.checked; });
+        updateSelectionUI();
+    }
+    
+    function updateSelectionUI() {
+        const bulkBar = document.getElementById('bulkActionsBar');
+        const selectedCount = selectedKts.size;
+        if (selectedCount > 0) {
+            bulkBar.classList.add('visible');
+            bulkBar.querySelector('.selected-count').textContent = `${selectedCount} selected`;
+        } else {
+            bulkBar.classList.remove('visible');
+        }
+        const master = document.getElementById('selectAllCheckbox');
+        if (master) {
+            const checkboxes = document.querySelectorAll('.kt-select-checkbox input[type="checkbox"]');
+            const total = checkboxes.length;
+            master.indeterminate = selectedCount > 0 && selectedCount < total;
+            master.checked = selectedCount > 0 && selectedCount === total;
+        }
+    }
+    
+    async function deleteSelectedKTs() {
+        if (typeof api === 'undefined' && typeof window.api === 'undefined') {
+            alert('API not ready yet.');
+            return;
+        }
+        const apiClient = (typeof api !== 'undefined') ? api : window.api;
+        if (selectedKts.size === 0) return;
+        if (!confirm(`Delete ${selectedKts.size} KT(s)? This action cannot be undone.`)) return;
+        
+        try {
+            const response = await apiClient.deleteKTs(Array.from(selectedKts));
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to delete selected KTs.');
+            }
+            selectedKts.clear();
+            loadKTs();
+            updateSelectionUI();
+        } catch (error) {
+            alert(error.message || 'Error deleting KTs');
+        }
+    }
+    
+    async function askBulkQuestion(selectedOnly = true) {
+        // Ask for question first
+        const question = prompt(selectedOnly ? 'Ask AI about selected KTs:' : 'Ask AI about all your KTs:');
+        if (!question || !question.trim()) return;
+        
+        // Show loading state
+        const aiSection = document.getElementById('aiResponseSection');
+        aiSection.style.display = 'block';
+        document.getElementById('aiQuestionText').textContent = question;
+        document.getElementById('aiAnswerText').innerHTML = '<p><em>Thinking...</em></p>';
+        
+        // Scroll to AI response section
+        aiSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        
+        try {
+            // Wait for API to be ready
+            let apiClient = null;
+            let attempts = 0;
+            while (attempts < 20) {
+                if (typeof api !== 'undefined') {
+                    apiClient = api;
+                    break;
+                } else if (typeof window.api !== 'undefined') {
+                    apiClient = window.api;
+                    break;
+                }
+                await new Promise(resolve => setTimeout(resolve, 100));
+                attempts++;
+            }
+            
+            if (!apiClient) {
+                throw new Error('API client not ready yet. Please refresh the page and try again.');
+            }
+            
+            const ids = selectedOnly ? Array.from(selectedKts) : [];
+            const response = await apiClient.askAllKTs(question.trim(), 'english', ids);
+            
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to get AI response.');
+            }
+            
+            const data = await response.json();
+            showBulkAiResponse(question.trim(), data.answer, data.language || 'english');
+        } catch (error) {
+            console.error('AI Error:', error);
+            document.getElementById('aiAnswerText').innerHTML = 
+                `<p class="error-message">Error: ${escapeHtml(error.message || 'Failed to get AI response')}</p>`;
+        }
+    }
+    
+    function showBulkAiResponse(question, answer, language) {
+        document.getElementById('aiQuestionText').textContent = question;
+        document.getElementById('aiAnswerText').innerHTML = markdownToHtml(answer || 'No answer provided.');
+    }
+    
+    function closeAiResponse() {
+        document.getElementById('aiResponseSection').style.display = 'none';
+    }
+    
+    function markdownToHtml(markdown) {
+        if (!markdown) return '';
+        const lines = markdown.split('\n');
+        const result = [];
+        let listType = null;
+        
+        const closeList = () => {
+            if (listType) {
+                result.push(listType === 'ol' ? '</ol>' : '</ul>');
+                listType = null;
+            }
+        };
+        
+        const formatLine = (text) => {
+            return escapeHtml(text)
+                .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+                .replace(/`([^`]+)`/g, '<code>$1</code>');
+        };
+        
+        lines.forEach(line => {
+            const trimmed = line.trim();
+            if (/^[-*]\s+/.test(trimmed)) {
+                if (listType !== 'ul') {
+                    closeList();
+                    result.push('<ul>');
+                    listType = 'ul';
+                }
+                result.push(`<li>${formatLine(trimmed.replace(/^[-*]\s+/, ''))}</li>`);
+            } else if (/^\d+\.\s+/.test(trimmed)) {
+                if (listType !== 'ol') {
+                    closeList();
+                    result.push('<ol>');
+                    listType = 'ol';
+                }
+                result.push(`<li>${formatLine(trimmed.replace(/^\d+\.\s+/, ''))}</li>`);
+            } else if (trimmed) {
+                closeList();
+                result.push(`<p>${formatLine(trimmed)}</p>`);
+            }
+        });
+        
+        closeList();
+        return result.join('');
+    }
+    
+    let ktListInitialized = false;
+    function initKTList() {
+        if (typeof api === 'undefined' && typeof window.api === 'undefined') {
+            setTimeout(initKTList, 50);
+            return;
+        }
+        if (ktListInitialized) return;
+        ktListInitialized = true;
+        
+        document.getElementById('searchInput').addEventListener('keyup', applyFilters);
+        document.getElementById('projectFilter').addEventListener('change', applyFilters);
+        document.getElementById('categoryFilter').addEventListener('change', applyFilters);
+        document.getElementById('sortSelect').addEventListener('change', applyFilters);
+        
+        loadKTs();
+    }
+    
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initKTList);
+    } else {
+        initKTList();
+    }
+</script>
+
+
+{% endblock %}
+

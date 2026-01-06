@@ -1,0 +1,17 @@
+version: '3.8'
+
+services:
+  web:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - SECRET_KEY=${SECRET_KEY:-change-this-in-production}
+      - DATABASE_URL=sqlite:///database/kt_database.db
+      - PORT=8080
+    volumes:
+      - ./static/uploads:/app/static/uploads
+      - ./database:/app/database
+    restart: unless-stopped
+

@@ -1,0 +1,259 @@
+{% extends "base.html" %}
+
+{% block title %}Resources - BrainChain{% endblock %}
+
+{% block content %}
+<div class="kt-list-container">
+    <div class="list-header">
+        <h1>Resources</h1>
+        <a href="/resources/new" class="btn-primary">+ New Resource</a>
+    </div>
+    
+    <div class="filters">
+        <input type="text" id="searchInput" placeholder="Search resources..." class="search-input">
+        <select id="typeFilter" class="filter-select">
+            <option value="">All Types</option>
+            <option value="link">Links</option>
+            <option value="credential">Credentials</option>
+            <option value="apikey">API Keys</option>
+            <option value="file">Files</option>
+            <option value="note">Notes</option>
+        </select>
+        <select id="projectFilter" class="filter-select">
+            <option value="">All Projects</option>
+        </select>
+        <select id="categoryFilter" class="filter-select">
+            <option value="">All Categories</option>
+        </select>
+        <button onclick="applyFilters()" class="btn-secondary">Apply Filters</button>
+    </div>
+    
+    <div id="resourceList" class="kt-list">
+        <p>Loading...</p>
+    </div>
+</div>
+
+<script>
+    let allResources = [];
+    let projects = [];
+    let categories = [];
+    
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+    
+    function getResourceTypeIcon(type) {
+        const icons = {
+            'link': '🔗',
+            'credential': '🔐',
+            'apikey': '🔑',
+            'file': '📄',
+            'note': '📝'
+        };
+        return icons[type] || '📦';
+    }
+    
+    function getResourceTypeLabel(type) {
+        const labels = {
+            'link': 'Link',
+            'credential': 'Credential',
+            'apikey': 'API Key',
+            'file': 'File',
+            'note': 'Note'
+        };
+        return labels[type] || type;
+    }
+    
+    async function loadResources() {
+        try {
+            // Wait for API to be ready
+            let apiClient = null;
+            let attempts = 0;
+            while (attempts < 20) {
+                if (typeof api !== 'undefined') {
+                    apiClient = api;
+                    break;
+                } else if (typeof window.api !== 'undefined') {
+                    apiClient = window.api;
+                    break;
+                }
+                await new Promise(resolve => setTimeout(resolve, 100));
+                attempts++;
+            }
+            
+            if (!apiClient) {
+                throw new Error('API client not ready yet. Please refresh the page and try again.');
+            }
+            
+            const response = await apiClient.getAllResources();
+            
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(errorData.error || `Failed to load resources (${response.status})`);
+            }
+            
+            const data = await response.json();
+            allResources = data.resources || [];
+            
+            // Extract unique projects and categories
+            projects = [...new Set(allResources.map(r => r.project).filter(Boolean))];
+            categories = [...new Set(allResources.map(r => r.category).filter(Boolean))];
+            
+            populateFilters();
+            renderResources(allResources);
+        } catch (error) {
+            console.error('Error loading resources:', error);
+            document.getElementById('resourceList').innerHTML = 
+                `<div class="error-message">
+                    <p><strong>Error loading resources:</strong> ${escapeHtml(error.message)}</p>
+                    <button onclick="loadResources()" class="btn-secondary" style="margin-top: 0.5rem;">Retry</button>
+                </div>`;
+        }
+    }
+    
+    function populateFilters() {
+        const projectFilter = document.getElementById('projectFilter');
+        const categoryFilter = document.getElementById('categoryFilter');
+        
+        projectFilter.innerHTML = '<option value="">All Projects</option>';
+        projects.forEach(p => {
+            const option = document.createElement('option');
+            option.value = p;
+            option.textContent = escapeHtml(p);
+            projectFilter.appendChild(option);
+        });
+        
+        categoryFilter.innerHTML = '<option value="">All Categories</option>';
+        categories.forEach(c => {
+            const option = document.createElement('option');
+            option.value = c;
+            option.textContent = escapeHtml(c);
+            categoryFilter.appendChild(option);
+        });
+    }
+    
+    function applyFilters() {
+        const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+        const typeFilter = document.getElementById('typeFilter').value;
+        const projectFilter = document.getElementById('projectFilter').value;
+        const categoryFilter = document.getElementById('categoryFilter').value;
+        
+        let filtered = allResources.filter(resource => {
+            const matchesSearch = !searchTerm || 
+                resource.title.toLowerCase().includes(searchTerm) ||
+                (resource.description && resource.description.toLowerCase().includes(searchTerm));
+            const matchesType = !typeFilter || resource.resource_type === typeFilter;
+            const matchesProject = !projectFilter || resource.project === projectFilter;
+            const matchesCategory = !categoryFilter || resource.category === categoryFilter;
+            
+            return matchesSearch && matchesType && matchesProject && matchesCategory;
+        });
+        
+        renderResources(filtered);
+    }
+    
+    function renderResources(resources) {
+        const container = document.getElementById('resourceList');
+        
+        if (resources.length === 0) {
+            container.innerHTML = '<p>No resources found.</p>';
+            return;
+        }
+        
+        container.innerHTML = resources.map(resource => {
+            const typeIcon = getResourceTypeIcon(resource.resource_type);
+            const typeLabel = getResourceTypeLabel(resource.resource_type);
+            const createdDate = resource.created_at ? new Date(resource.created_at).toLocaleDateString() : 'N/A';
+            
+            let preview = '';
+            if (resource.resource_type === 'link' && resource.url) {
+                preview = `<a href="${escapeHtml(resource.url)}" target="_blank" rel="noopener">${escapeHtml(resource.url)}</a>`;
+            } else if (resource.resource_type === 'file' && resource.filename) {
+                preview = `📎 ${escapeHtml(resource.filename)}`;
+            } else if (resource.resource_type === 'note' && resource.note_content) {
+                const notePreview = resource.note_content.substring(0, 100);
+                preview = escapeHtml(notePreview) + (resource.note_content.length > 100 ? '...' : '');
+            } else if (resource.resource_type === 'credential') {
+                preview = resource.has_credential ? '🔐 Credential stored' : 'No credential data';
+            } else if (resource.resource_type === 'apikey') {
+                preview = resource.has_api_data ? '🔑 API key stored' : 'No API key data';
+            }
+            
+            return `
+                <div class="kt-card">
+                    <div class="kt-card-header">
+                        <h3>
+                            <span style="font-size: 1.2em; margin-right: 0.5rem;">${typeIcon}</span>
+                            <a href="/resources/${resource.id}">${escapeHtml(resource.title)}</a>
+                        </h3>
+                        <div class="kt-card-meta">
+                            <span class="resource-type-badge resource-type-${resource.resource_type}">${typeLabel}</span>
+                            ${resource.project ? `<span class="kt-project">${escapeHtml(resource.project)}</span>` : ''}
+                            ${resource.category ? `<span class="kt-category">${escapeHtml(resource.category)}</span>` : ''}
+                            <span class="kt-date">${createdDate}</span>
+                        </div>
+                    </div>
+                    ${resource.description ? `<p class="kt-description">${escapeHtml(resource.description)}</p>` : ''}
+                    ${preview ? `<div class="resource-preview">${preview}</div>` : ''}
+                    ${resource.tags && resource.tags.length > 0 ? `
+                        <div class="kt-tags">
+                            ${resource.tags.map(tag => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}
+                        </div>
+                    ` : ''}
+                    <div class="kt-card-actions">
+                        <a href="/resources/${resource.id}" class="btn-secondary btn-sm">View</a>
+                        <a href="/resources/${resource.id}/edit" class="btn-secondary btn-sm">Edit</a>
+                        <button onclick="deleteResource(${resource.id})" class="btn-danger btn-sm">Delete</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+    
+    async function deleteResource(id) {
+        if (!confirm('Delete this resource? This action cannot be undone.')) return;
+        
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await apiClient.deleteResource(id);
+            
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to delete resource');
+            }
+            
+            loadResources();
+        } catch (error) {
+            alert('Error deleting resource: ' + error.message);
+        }
+    }
+    
+    let resourceListInitialized = false;
+    function initResourceList() {
+        if (typeof api === 'undefined' && typeof window.api === 'undefined') {
+            setTimeout(initResourceList, 50);
+            return;
+        }
+        if (resourceListInitialized) return;
+        resourceListInitialized = true;
+        
+        document.getElementById('searchInput').addEventListener('keyup', applyFilters);
+        document.getElementById('typeFilter').addEventListener('change', applyFilters);
+        document.getElementById('projectFilter').addEventListener('change', applyFilters);
+        document.getElementById('categoryFilter').addEventListener('change', applyFilters);
+        
+        loadResources();
+    }
+    
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initResourceList);
+    } else {
+        initResourceList();
+    }
+</script>
+
+{% endblock %}
+

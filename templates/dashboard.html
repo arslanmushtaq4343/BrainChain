@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - BrainChain{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+    <div class="dashboard-header">
+        <h1>Dashboard</h1>
+        <a href="/kt/new" class="btn-primary">+ New KT</a>
+    </div>
+    
+    <div class="stats-grid">
+        <div class="stat-card">
+            <h3>Total KTs</h3>
+            <p class="stat-number" id="totalKts">0</p>
+        </div>
+        <div class="stat-card">
+            <h3>Action Items</h3>
+            <p class="stat-number" id="totalActions">0</p>
+        </div>
+        <div class="stat-card">
+            <h3>Pending Actions</h3>
+            <p class="stat-number" id="pendingActions">0</p>
+        </div>
+        <div class="stat-card">
+            <h3>Projects</h3>
+            <p class="stat-number" id="projectCount">0</p>
+        </div>
+    </div>
+    
+    <div class="dashboard-section">
+        <h2>Recent KTs</h2>
+        <div id="recentKts" class="kt-list">
+            <p>Loading...</p>
+        </div>
+    </div>
+</div>
+
+<script>
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+    
+    async function loadDashboard() {
+        try {
+            // Load stats
+            const statsResponse = await api.getStats();
+            if (!statsResponse.ok) {
+                throw new Error(`Failed to load stats: ${statsResponse.status}`);
+            }
+            const stats = await statsResponse.json();
+            
+            document.getElementById('totalKts').textContent = stats.total_kts || 0;
+            document.getElementById('totalActions').textContent = stats.total_action_items || 0;
+            document.getElementById('pendingActions').textContent = stats.pending_actions || 0;
+            document.getElementById('projectCount').textContent = stats.project_count || 0;
+            
+            // Load recent KTs
+            const ktsResponse = await api.getAllKTs({ sort: 'recent' });
+            if (!ktsResponse.ok) {
+                throw new Error(`Failed to load KTs: ${ktsResponse.status}`);
+            }
+            const ktsData = await ktsResponse.json();
+            const recentKTs = (ktsData.kts || []).slice(0, 5);
+            
+            const ktList = document.getElementById('recentKts');
+            if (recentKTs.length === 0) {
+                ktList.innerHTML = '<p>No KTs yet. <a href="/kt/new">Create your first KT</a></p>';
+            } else {
+                ktList.innerHTML = recentKTs.map(kt => {
+                    const actionCount = Array.isArray(kt.action_items) ? kt.action_items.length : 0;
+                    const summaryText = (() => {
+                        if (!kt.ai_summary) return '';
+                        if (typeof kt.ai_summary === 'string') {
+                            return kt.ai_summary.substring(0, 150);
+                        }
+                        if (kt.ai_summary_parsed && kt.ai_summary_parsed.summary) {
+                            return kt.ai_summary_parsed.summary.substring(0, 150);
+                        }
+                        try {
+                            const parsed = JSON.parse(kt.ai_summary);
+                            if (parsed && parsed.summary) {
+                                return String(parsed.summary).substring(0, 150);
+                            }
+                        } catch (e) {}
+                        return '';
+                    })();
+                    const badgeClass = actionCount ? 'kt-card-badge' : 'kt-card-badge kt-card-badge--empty';
+                    const summaryHtml = summaryText ? `<p class="kt-summary">${escapeHtml(summaryText)}...</p>` : '';
+                    return `
+                    <div class="kt-card">
+                        <div class="kt-card-header">
+                            <h3>
+                                <a href="/kt/${kt.id}" onclick="event.preventDefault(); window.location.href='/kt/${kt.id}';">
+                                    ${escapeHtml(kt.title || 'Untitled')}
+                                </a>
+                            </h3>
+                            <div class="kt-card-header-meta">
+                                <span class="${badgeClass}" title="${actionCount} action item(s)">
+                                      ${actionCount}
+                                </span>
+                                <span class="kt-date">${kt.created_at ? new Date(kt.created_at).toLocaleDateString() : 'N/A'}</span>
+                            </div>
+                        </div>
+                        <p class="kt-meta">
+                            ${escapeHtml(kt.project || 'N/A')}
+                        </p>
+                        ${summaryHtml}
+                    </div>
+                `;
+                }).join('');
+            }
+        } catch (error) {
+            console.error('Error loading dashboard:', error);
+            document.getElementById('recentKts').innerHTML = `
+                <div class="error-message">
+                    <p>Error loading dashboard: ${escapeHtml(error.message || 'Unknown error')}</p>
+                    <button onclick="loadDashboard()" class="btn-primary" style="margin-top: 1rem;">Retry</button>
+                </div>
+            `;
+        }
+    }
+    
+    // Load dashboard when page is ready
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', loadDashboard);
+    } else {
+        loadDashboard();
+    }
+</script>
+{% endblock %}

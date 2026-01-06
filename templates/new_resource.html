@@ -1,0 +1,340 @@
+{% extends "base.html" %}
+
+{% block title %}New Resource - BrainChain{% endblock %}
+
+{% block content %}
+<div class="kt-form-container">
+    <h1>Create New Resource</h1>
+    
+    <form id="resourceForm" class="kt-form">
+        <div class="form-group">
+            <label for="title">Title *</label>
+            <input type="text" id="title" name="title" required>
+        </div>
+        
+        <div class="form-group">
+            <label for="resource_type">Resource Type *</label>
+            <select id="resource_type" name="resource_type" required onchange="updateFormFields()">
+                <option value="">Select Type</option>
+                <option value="link">Link/URL</option>
+                <option value="credential">Credential (Username/Password/API Key)</option>
+                <option value="apikey">API Key (Postman/D365FO Token)</option>
+                <option value="file">File (Excel, PDF, etc.)</option>
+                <option value="note">Note/Text</option>
+            </select>
+        </div>
+        
+        <div class="form-row">
+            <div class="form-group">
+                <label for="project">Project</label>
+                <input type="text" id="project" name="project">
+            </div>
+            
+            <div class="form-group">
+                <label for="category">Category</label>
+                <input type="text" id="category" name="category">
+            </div>
+        </div>
+        
+        <div class="form-group">
+            <label for="tags">Tags (comma-separated)</label>
+            <input type="text" id="tags" name="tags" placeholder="tag1, tag2, tag3">
+        </div>
+        
+        <div class="form-group">
+            <label for="description">Description</label>
+            <textarea id="description" name="description" rows="3" placeholder="Optional description of this resource"></textarea>
+        </div>
+        
+        <!-- Image upload/paste section -->
+        <div class="form-group">
+            <label for="images">Reference Images (Optional - Multiple Allowed)</label>
+            <div style="margin-bottom: 0.5rem;">
+                <input type="file" id="images" name="images" accept="image/png,image/jpeg,image/jpg,image/gif,image/webp" multiple style="display: none;" onchange="handleImageFileSelect(event)">
+                <button type="button" onclick="document.getElementById('images').click()" class="btn-secondary">Upload Images</button>
+                <button type="button" onclick="pasteImage()" class="btn-secondary">Paste from Clipboard (Ctrl+V)</button>
+            </div>
+            <div id="imagesPreview" style="margin-top: 0.5rem; display: none;">
+                <div id="imagesContainer" style="display: flex; flex-wrap: wrap; gap: 0.5rem;"></div>
+            </div>
+            <small style="color: #666;">Upload multiple image files or paste screenshots (Ctrl+V multiple times) for future reference.</small>
+            <input type="hidden" id="image_paste" name="image_paste">
+        </div>
+        
+        <!-- Dynamic fields based on resource type -->
+        <div id="typeSpecificFields"></div>
+        
+        <div class="form-actions">
+            <button type="submit" class="btn-primary">Create Resource</button>
+            <button type="button" class="btn-secondary" onclick="window.location.href='/resources'">Cancel</button>
+        </div>
+    </form>
+    
+    <div id="errorMessage" class="error-message"></div>
+    <div id="successMessage" class="success-message"></div>
+</div>
+
+<script>
+    let imageDataUrls = [];
+    
+    function handleImageFileSelect(event) {
+        const files = event.target.files;
+        if (files && files.length > 0) {
+            Array.from(files).forEach(file => {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    imageDataUrls.push(e.target.result);
+                    updateImagePreview();
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+    }
+    
+    function pasteImage() {
+        // Check clipboard using Clipboard API
+        if (navigator.clipboard && navigator.clipboard.read) {
+            navigator.clipboard.read().then(clipboardItems => {
+                for (let item of clipboardItems) {
+                    for (let type of item.types) {
+                        if (type.startsWith('image/')) {
+                            item.getType(type).then(blob => {
+                                const reader = new FileReader();
+                                reader.onload = function(e) {
+                                    imageDataUrls.push(e.target.result);
+                                    updateImagePreview();
+                                };
+                                reader.readAsDataURL(blob);
+                            });
+                            return;
+                        }
+                    }
+                }
+                alert('No image found in clipboard. Please copy an image first (e.g., take a screenshot with Print Screen).');
+            }).catch(err => {
+                alert('Could not access clipboard. Please use the Upload Images button or paste directly into the form (Ctrl+V).');
+            });
+        } else {
+            alert('Clipboard API not supported. Please use Upload Images button or paste directly (Ctrl+V) while the form is focused.');
+        }
+    }
+    
+    // Handle paste event anywhere in the form
+    document.addEventListener('paste', function(e) {
+        const items = e.clipboardData.items;
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].type.indexOf('image') !== -1) {
+                e.preventDefault();
+                const blob = items[i].getAsFile();
+                const reader = new FileReader();
+                reader.onload = function(event) {
+                    imageDataUrls.push(event.target.result);
+                    updateImagePreview();
+                };
+                reader.readAsDataURL(blob);
+                return;
+            }
+        }
+    });
+    
+    function updateImagePreview() {
+        const container = document.getElementById('imagesContainer');
+        container.innerHTML = '';
+        
+        imageDataUrls.forEach((dataUrl, index) => {
+            const imgDiv = document.createElement('div');
+            imgDiv.style.position = 'relative';
+            imgDiv.style.display = 'inline-block';
+            imgDiv.style.margin = '0.25rem';
+            imgDiv.innerHTML = `
+                <img src="${dataUrl}" alt="Preview ${index + 1}" style="max-width: 150px; max-height: 150px; border: 1px solid #ddd; border-radius: 4px; display: block;">
+                <button type="button" onclick="removeImage(${index})" class="btn-secondary" style="margin-top: 0.25rem; width: 100%; font-size: 0.85rem;">Remove</button>
+            `;
+            container.appendChild(imgDiv);
+        });
+        
+        if (imageDataUrls.length > 0) {
+            document.getElementById('imagesPreview').style.display = 'block';
+            document.getElementById('image_paste').value = JSON.stringify(imageDataUrls);
+        } else {
+            document.getElementById('imagesPreview').style.display = 'none';
+            document.getElementById('image_paste').value = '';
+        }
+        
+        // Clear file input
+        document.getElementById('images').value = '';
+    }
+    
+    function removeImage(index) {
+        imageDataUrls.splice(index, 1);
+        updateImagePreview();
+    }
+    
+    function updateFormFields() {
+        const type = document.getElementById('resource_type').value;
+        const container = document.getElementById('typeSpecificFields');
+        
+        if (type === 'link') {
+            container.innerHTML = `
+                <div class="form-group">
+                    <label for="url">URL *</label>
+                    <input type="url" id="url" name="url" required placeholder="https://example.com">
+                </div>
+            `;
+        } else if (type === 'credential') {
+            container.innerHTML = `
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" name="username" placeholder="Optional username">
+                </div>
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" name="password" placeholder="Optional password">
+                </div>
+                <div class="form-group">
+                    <label for="api_key">API Key</label>
+                    <input type="text" id="api_key" name="api_key" placeholder="Optional API key">
+                </div>
+                <div class="form-group">
+                    <label for="other_info">Other Information</label>
+                    <textarea id="other_info" name="other_info" rows="3" placeholder="Additional credential information (e.g., endpoint, environment)"></textarea>
+                </div>
+                <div class="form-group">
+                    <small style="color: #666;">Note: Credentials are stored securely. At least one credential field is required.</small>
+                </div>
+            `;
+        } else if (type === 'apikey') {
+            container.innerHTML = `
+                <div class="form-group">
+                    <label for="token_url">Token URL *</label>
+                    <input type="url" id="token_url" name="token_url" placeholder="https://login.microsoftonline.com/.../oauth2/v2.0/token">
+                </div>
+                <div class="form-group">
+                    <label for="client_id">Client ID</label>
+                    <input type="text" id="client_id" name="client_id" placeholder="Client ID (e.g., ae7c2f43-fb10-4c5d-b646-af5ee342b1dc)">
+                </div>
+                <div class="form-group">
+                    <label for="client_secret">Client Secret</label>
+                    <input type="text" id="client_secret" name="client_secret" placeholder="Client Secret">
+                </div>
+                <div class="form-group">
+                    <label for="scope">Scope</label>
+                    <input type="text" id="scope" name="scope" placeholder="https://visioninvest-prod.operations.dynamics.com/.default">
+                </div>
+                <div class="form-group">
+                    <label for="tenant_url">Tenant URL</label>
+                    <input type="url" id="tenant_url" name="tenant_url" placeholder="https://login.microsoftonline.com/97f28e19-b270-4a68-b549-7b1748367ea9">
+                </div>
+                <div class="form-group">
+                    <label for="environment_url">Environment URL</label>
+                    <input type="url" id="environment_url" name="environment_url" placeholder="https://vi-uat2.sandbox.operations.eu.dynamics.com">
+                </div>
+                <div class="form-group">
+                    <label for="content_type">Content Type</label>
+                    <input type="text" id="content_type" name="content_type" placeholder="application/xml">
+                </div>
+                <div class="form-group">
+                    <label for="postman_workspace_url">Postman Workspace URL</label>
+                    <input type="url" id="postman_workspace_url" name="postman_workspace_url" placeholder="https://...postman.co/workspace/...">
+                </div>
+                <div class="form-group">
+                    <small style="color: #666;">At least one field is required. All fields are stored in plain text.</small>
+                </div>
+            `;
+        } else if (type === 'file') {
+            container.innerHTML = `
+                <div class="form-group">
+                    <label for="file">File *</label>
+                    <input type="file" id="file" name="file" required accept=".xlsx,.xls,.csv,.pdf,.docx,.txt,.doc,.json,.xml">
+                    <small>Supported formats: Excel (.xlsx, .xls, .csv), PDF, Word (.docx, .doc), Text (.txt), JSON, XML</small>
+                </div>
+            `;
+        } else if (type === 'note') {
+            container.innerHTML = `
+                <div class="form-group">
+                    <label for="note_content">Note Content *</label>
+                    <textarea id="note_content" name="note_content" rows="10" required placeholder="Enter your note content here..."></textarea>
+                </div>
+            `;
+        } else {
+            container.innerHTML = '';
+        }
+    }
+    
+    document.getElementById('resourceForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const formData = new FormData();
+        formData.append('title', document.getElementById('title').value);
+        formData.append('resource_type', document.getElementById('resource_type').value);
+        formData.append('description', document.getElementById('description').value);
+        formData.append('tags', document.getElementById('tags').value);
+        formData.append('project', document.getElementById('project').value);
+        formData.append('category', document.getElementById('category').value);
+        
+        const type = document.getElementById('resource_type').value;
+        
+        // Handle image paste if exists (multiple images)
+        if (imageDataUrls.length > 0) {
+            formData.append('image_paste', JSON.stringify(imageDataUrls));
+        }
+        
+        // Handle image file uploads if exist (multiple files)
+        const imageFiles = document.getElementById('images').files;
+        if (imageFiles && imageFiles.length > 0) {
+            for (let i = 0; i < imageFiles.length; i++) {
+                formData.append('images', imageFiles[i]);
+            }
+        }
+        
+        if (type === 'link') {
+            formData.append('url', document.getElementById('url').value);
+        } else if (type === 'credential') {
+            formData.append('username', document.getElementById('username').value);
+            formData.append('password', document.getElementById('password').value);
+            formData.append('api_key', document.getElementById('api_key').value);
+            formData.append('other_info', document.getElementById('other_info').value);
+        } else if (type === 'apikey') {
+            formData.append('token_url', document.getElementById('token_url').value);
+            formData.append('client_id', document.getElementById('client_id').value);
+            formData.append('client_secret', document.getElementById('client_secret').value);
+            formData.append('scope', document.getElementById('scope').value);
+            formData.append('tenant_url', document.getElementById('tenant_url').value);
+            formData.append('environment_url', document.getElementById('environment_url').value);
+            formData.append('content_type', document.getElementById('content_type').value);
+            formData.append('postman_workspace_url', document.getElementById('postman_workspace_url').value);
+        } else if (type === 'file') {
+            const fileInput = document.getElementById('file');
+            if (fileInput.files.length > 0) {
+                formData.append('file', fileInput.files[0]);
+            }
+        } else if (type === 'note') {
+            formData.append('note_content', document.getElementById('note_content').value);
+        }
+        
+        const errorDiv = document.getElementById('errorMessage');
+        const successDiv = document.getElementById('successMessage');
+        errorDiv.textContent = '';
+        successDiv.textContent = '';
+        
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await apiClient.createResource(formData);
+            
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to create resource');
+            }
+            
+            successDiv.textContent = 'Resource created successfully! Redirecting...';
+            setTimeout(() => {
+                window.location.href = '/resources';
+            }, 1500);
+        } catch (error) {
+            errorDiv.textContent = 'Error: ' + error.message;
+        }
+    });
+</script>
+
+{% endblock %}
+

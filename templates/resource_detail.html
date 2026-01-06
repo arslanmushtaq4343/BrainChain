@@ -1,0 +1,753 @@
+{% extends "base.html" %}
+
+{% block title %}Resource Details - BrainChain{% endblock %}
+
+{% block content %}
+<div class="kt-detail-container">
+    <div class="kt-detail-header">
+        <div>
+            <h1 id="resourceTitle">Loading...</h1>
+            <div class="kt-meta" id="resourceMeta"></div>
+        </div>
+        <div class="kt-actions">
+            <a href="/resources" class="btn-secondary">Back to Resources</a>
+            <a href="#" id="editLink" class="btn-primary">Edit</a>
+            <button onclick="deleteResource()" class="btn-danger">Delete</button>
+        </div>
+    </div>
+    
+    <div id="resourceContent" class="kt-content">
+        <p>Loading...</p>
+    </div>
+    
+    <div id="linkedKTs" class="kt-section" style="display: none;">
+        <h2>Linked Knowledge Transfers</h2>
+        <div id="linkedKTsList"></div>
+    </div>
+</div>
+
+<script>
+    const resourceId = {{ resource_id }};
+    let currentResource = null;
+    
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+    
+    async function loadResource() {
+        try {
+            if (typeof api === 'undefined' && typeof window.api === 'undefined') {
+                throw new Error('API client not ready yet.');
+            }
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await apiClient.getResource(resourceId);
+            
+            if (!response.ok) {
+                throw new Error('Failed to load resource');
+            }
+            
+            const data = await response.json();
+            currentResource = data.resource;
+            renderResource(currentResource);
+        } catch (error) {
+            document.getElementById('resourceContent').innerHTML = 
+                `<div class="error-message">Error loading resource: ${escapeHtml(error.message)}</div>`;
+        }
+    }
+    
+    function renderResource(resource) {
+        document.getElementById('resourceTitle').textContent = escapeHtml(resource.title);
+        document.getElementById('editLink').href = `/resources/${resource.id}/edit`;
+        
+        const typeLabels = {
+            'link': 'Link',
+            'credential': 'Credential',
+            'file': 'File',
+            'note': 'Note'
+        };
+        
+        const createdDate = resource.created_at ? new Date(resource.created_at).toLocaleDateString() : 'N/A';
+        
+        document.getElementById('resourceMeta').innerHTML = `
+            <span class="resource-type-badge resource-type-${resource.resource_type}">${typeLabels[resource.resource_type] || resource.resource_type}</span>
+            ${resource.project ? `<span class="kt-project">${escapeHtml(resource.project)}</span>` : ''}
+            ${resource.category ? `<span class="kt-category">${escapeHtml(resource.category)}</span>` : ''}
+            <span class="kt-date">Created: ${createdDate}</span>
+        `;
+        
+        let contentHtml = '';
+        let isExcel = false; // Declare at function scope
+        
+        if (resource.description) {
+            contentHtml += `<div class="kt-section"><h3>Description</h3><p>${escapeHtml(resource.description)}</p></div>`;
+        }
+        
+        // Display images if available
+        if (resource.image_paths && resource.image_paths.length > 0) {
+            contentHtml += `<div class="kt-section"><h3>Reference Images</h3>`;
+            resource.image_paths.forEach((imgPath, index) => {
+                const imageUrl = `/api/resources/${resource.id}/image/${index}`;
+                contentHtml += `
+                    <div style="margin-bottom: 1rem;">
+                        <p style="margin-bottom: 0.5rem; color: #666; font-size: 0.9rem;">Image ${index + 1}</p>
+                        <img src="${imageUrl}" alt="Reference image ${index + 1}" style="max-width: 100%; max-height: 500px; border: 1px solid #ddd; border-radius: 4px; display: block;">
+                    </div>
+                `;
+            });
+            contentHtml += `</div>`;
+        }
+        
+        if (resource.resource_type === 'link' && resource.url) {
+            contentHtml += `
+                <div class="kt-section">
+                    <h3>URL</h3>
+                    <p><a href="${escapeHtml(resource.url)}" target="_blank" rel="noopener">${escapeHtml(resource.url)}</a></p>
+                </div>
+            `;
+        } else if (resource.resource_type === 'credential') {
+            contentHtml += `<div class="kt-section"><h3>Credential Information</h3>`;
+            if (resource.credential_data) {
+                const cred = resource.credential_data;
+                if (typeof cred === 'object' && cred !== null) {
+                    if (cred.username) {
+                        contentHtml += `<p><strong>Username:</strong> ${escapeHtml(cred.username)}</p>`;
+                    }
+                    if (cred.password) {
+                        contentHtml += `<p><strong>Password:</strong> ${escapeHtml(cred.password)}</p>`;
+                    }
+                    if (cred.api_key) {
+                        contentHtml += `<p><strong>API Key:</strong> ${escapeHtml(cred.api_key)}</p>`;
+                    }
+                    if (cred.other_info) {
+                        contentHtml += `<p><strong>Other Info:</strong> ${escapeHtml(cred.other_info)}</p>`;
+                    }
+                } else {
+                    contentHtml += `<p>${escapeHtml(String(cred))}</p>`;
+                }
+            } else {
+                contentHtml += `<p>No credential data available.</p>`;
+            }
+            contentHtml += `</div>`;
+        } else if (resource.resource_type === 'apikey') {
+            contentHtml += `<div class="kt-section"><h3>API Key Information</h3>`;
+            if (resource.api_data) {
+                const api = resource.api_data;
+                if (typeof api === 'object' && api !== null) {
+                    if (api.token_url) {
+                        contentHtml += `<p><strong>Token URL:</strong> <a href="${escapeHtml(api.token_url)}" target="_blank" rel="noopener">${escapeHtml(api.token_url)}</a></p>`;
+                    }
+                    if (api.client_id) {
+                        contentHtml += `<p><strong>Client ID:</strong> ${escapeHtml(api.client_id)}</p>`;
+                    }
+                    if (api.client_secret) {
+                        contentHtml += `<p><strong>Client Secret:</strong> ${escapeHtml(api.client_secret)}</p>`;
+                    }
+                    if (api.scope) {
+                        contentHtml += `<p><strong>Scope:</strong> ${escapeHtml(api.scope)}</p>`;
+                    }
+                    if (api.tenant_url) {
+                        contentHtml += `<p><strong>Tenant URL:</strong> <a href="${escapeHtml(api.tenant_url)}" target="_blank" rel="noopener">${escapeHtml(api.tenant_url)}</a></p>`;
+                    }
+                    if (api.environment_url) {
+                        contentHtml += `<p><strong>Environment URL:</strong> <a href="${escapeHtml(api.environment_url)}" target="_blank" rel="noopener">${escapeHtml(api.environment_url)}</a></p>`;
+                    }
+                    if (api.content_type) {
+                        contentHtml += `<p><strong>Content Type:</strong> ${escapeHtml(api.content_type)}</p>`;
+                    }
+                    if (api.postman_workspace_url) {
+                        contentHtml += `<p><strong>Postman Workspace URL:</strong> <a href="${escapeHtml(api.postman_workspace_url)}" target="_blank" rel="noopener">${escapeHtml(api.postman_workspace_url)}</a></p>`;
+                    }
+                } else {
+                    contentHtml += `<p>${escapeHtml(String(api))}</p>`;
+                }
+            } else {
+                contentHtml += `<p>No API key data available.</p>`;
+            }
+            contentHtml += `</div>`;
+        } else if (resource.resource_type === 'file' && resource.filename) {
+            const fileExt = resource.filename.split('.').pop()?.toLowerCase();
+            isExcel = fileExt === 'xlsx' || fileExt === 'xls';
+            
+            contentHtml += `
+                <div class="kt-section">
+                    <h3>File</h3>
+                    <p><strong>Filename:</strong> ${escapeHtml(resource.filename)}</p>
+                    <a href="/api/resources/${resource.id}/file" class="btn-primary" download>Download File</a>
+                </div>
+            `;
+            
+            if (isExcel && resource.excel_sheets) {
+                contentHtml += `
+                    <div class="kt-section">
+                        <h2>Excel Viewer</h2>
+                        <div id="excelViewer">
+                            <div class="excel-controls">
+                                <label for="sheetSelect">Select Sheet:</label>
+                                <select id="sheetSelect" onchange="loadExcelSheet()">
+                                    <option value="">Loading sheets...</option>
+                                </select>
+                                <button onclick="loadExcelSheet()" class="btn-secondary">Load Sheet</button>
+                            </div>
+                            <div id="excelDataContainer" style="margin-top: 1rem;"></div>
+                        </div>
+                    </div>
+                    <div class="kt-section">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                            <h2 style="margin: 0;">AI Q&A for Excel Data</h2>
+                            <button onclick="showRuleEditor()" class="btn-secondary">📝 Manage Rule</button>
+                        </div>
+                        <div id="ruleStatus" style="margin-bottom: 1rem; padding: 0.75rem; background: #f3f4f6; border-radius: 6px; display: none;">
+                            <strong>Rule Status:</strong> <span id="ruleStatusText"></span>
+                        </div>
+                        <div class="excel-qa-container">
+                            <div class="excel-qa-controls">
+                                <label for="excelSheetSelect">Sheet (optional):</label>
+                                <select id="excelSheetSelect">
+                                    <option value="">All Sheets</option>
+                                </select>
+                                <label for="excelLanguageSelect">Language:</label>
+                                <select id="excelLanguageSelect">
+                                    <option value="english">English</option>
+                                    <option value="roman_urdu">Roman Urdu</option>
+                                    <option value="mixed">Mixed</option>
+                                </select>
+                                <label style="display: flex; align-items: center; gap: 0.5rem;">
+                                    <input type="checkbox" id="useRuleCheckbox" style="width: auto;" onchange="updateModelOptions()">
+                                    <span>Use Custom Rule</span>
+                                </label>
+                            </div>
+                            <div class="excel-qa-controls" style="margin-top: 0.75rem;">
+                                <label for="aiProviderSelect">AI Provider:</label>
+                                <select id="aiProviderSelect" onchange="updateModelOptions()">
+                                    <option value="groq">Groq</option>
+                                    <option value="gemini">Google Gemini</option>
+                                    <option value="openrouter">OpenRouter</option>
+                                </select>
+                                <label for="modelSelect">Model:</label>
+                                <select id="modelSelect">
+                                    <option value="">Default</option>
+                                </select>
+                            </div>
+                            <div class="qa-container" style="margin-top: 1rem;">
+                                <input type="text" id="excelQuestionInput" placeholder="Ask a question about the Excel data..." class="qa-input">
+                                <button onclick="askExcelQuestion()" class="btn-primary">Ask AI</button>
+                            </div>
+                            <div id="excelQaAnswer" class="qa-answer" style="margin-top: 1rem;"></div>
+                        </div>
+                    </div>
+                    
+                    <!-- Rule Editor Modal -->
+                    <div id="ruleModal" class="rule-modal" style="display: none;" onclick="if(event.target === this) closeRuleEditor();">
+                        <div class="rule-modal-content" onclick="event.stopPropagation();">
+                            <div class="rule-modal-header">
+                                <h3>Excel Q&A Rule / Prompt</h3>
+                                <button onclick="closeRuleEditor()" class="btn-secondary btn-sm">✕ Close</button>
+                            </div>
+                            <div class="rule-modal-body">
+                                <p style="margin-bottom: 1rem; color: #666; font-size: 0.9rem;">
+                                    Write a custom prompt/rule that will be automatically applied when asking questions about this Excel file. 
+                                    Use placeholders like <code>&lt;STEP#&gt;</code> or <code>{question}</code> to reference the user's question.
+                                </p>
+                                <textarea id="ruleTextarea" rows="20" style="width: 100%; padding: 0.75rem; border: 1px solid #ddd; border-radius: 4px; font-family: 'Courier New', monospace; font-size: 0.9rem;" placeholder="Enter your custom rule/prompt here...&#10;&#10;Example:&#10;You are a senior data engineer writing SQL logic for business validation rules.&#10;..."></textarea>
+                                <div style="margin-top: 1rem; display: flex; gap: 0.5rem;">
+                                    <button onclick="saveRule()" class="btn-primary">Save Rule</button>
+                                    <button onclick="clearRule()" class="btn-secondary">Clear Rule</button>
+                                    <button onclick="loadDefaultRule()" class="btn-secondary">Load Default Template</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+        } else if (resource.resource_type === 'note' && resource.note_content) {
+            contentHtml += `
+                <div class="kt-section">
+                    <h3>Note Content</h3>
+                    <div class="kt-raw-content">${escapeHtml(resource.note_content).replace(/\n/g, '<br>')}</div>
+                </div>
+            `;
+        }
+        
+        if (resource.tags && resource.tags.length > 0) {
+            contentHtml += `
+                <div class="kt-section">
+                    <h3>Tags</h3>
+                    <div class="kt-tags">
+                        ${resource.tags.map(tag => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}
+                    </div>
+                </div>
+            `;
+        }
+        
+        document.getElementById('resourceContent').innerHTML = contentHtml;
+        
+        // Initialize Excel viewer if it's an Excel file
+        if (isExcel) {
+            if (resource.excel_sheets) {
+                initializeExcelViewer(resource.excel_sheets);
+            } else {
+                // Load Excel metadata if not already loaded
+                loadExcelMetadata();
+            }
+            
+            // Load and display rule status
+            if (resource.excel_rule) {
+                document.getElementById('ruleStatus').style.display = 'block';
+                document.getElementById('ruleStatusText').textContent = 'Custom rule is active';
+                document.getElementById('ruleStatusText').style.color = '#059669';
+            } else {
+                document.getElementById('ruleStatus').style.display = 'block';
+                document.getElementById('ruleStatusText').textContent = 'No custom rule set';
+                document.getElementById('ruleStatusText').style.color = '#6b7280';
+            }
+            
+            // Load rule into textarea if modal exists
+            const ruleTextarea = document.getElementById('ruleTextarea');
+            if (ruleTextarea && resource.excel_rule) {
+                ruleTextarea.value = resource.excel_rule;
+            }
+            
+            // Initialize model options
+            updateModelOptions();
+            
+            // Auto-select Gemini when rule checkbox is checked
+            const useRuleCheckbox = document.getElementById('useRuleCheckbox');
+            if (useRuleCheckbox) {
+                useRuleCheckbox.addEventListener('change', function() {
+                    if (this.checked) {
+                        const providerSelect = document.getElementById('aiProviderSelect');
+                        if (providerSelect) {
+                            providerSelect.value = 'gemini';
+                            updateModelOptions();
+                        }
+                    }
+                });
+            }
+        }
+        
+        // Load linked KTs
+        if (resource.kts && resource.kts.length > 0) {
+            document.getElementById('linkedKTs').style.display = 'block';
+            document.getElementById('linkedKTsList').innerHTML = resource.kts.map(kt => `
+                <div class="kt-card">
+                    <h4><a href="/kt/${kt.id}">${escapeHtml(kt.title)}</a></h4>
+                    <p class="kt-date">Created: ${kt.created_at ? new Date(kt.created_at).toLocaleDateString() : 'N/A'}</p>
+                </div>
+            `).join('');
+        }
+    }
+    
+    async function loadExcelMetadata() {
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await fetch(`/api/resources/${resourceId}/excel/sheets`, {
+                credentials: 'include'
+            });
+            
+            if (response.ok) {
+                const data = await response.json();
+                initializeExcelViewer(data);
+            }
+        } catch (error) {
+            console.error('Error loading Excel metadata:', error);
+        }
+    }
+    
+    function initializeExcelViewer(excelSheets) {
+        const sheetSelect = document.getElementById('sheetSelect');
+        const excelSheetSelect = document.getElementById('excelSheetSelect');
+        
+        if (!sheetSelect || !excelSheetSelect) return;
+        
+        // Populate sheet selectors
+        if (excelSheets && excelSheets.sheets) {
+            sheetSelect.innerHTML = '<option value="">Select a sheet...</option>';
+            excelSheetSelect.innerHTML = '<option value="">All Sheets</option>';
+            
+            excelSheets.sheets.forEach(sheet => {
+                if (!sheet.error) {
+                    const option1 = document.createElement('option');
+                    option1.value = sheet.name;
+                    option1.textContent = `${sheet.name} (${sheet.rows} rows, ${sheet.columns} cols)`;
+                    sheetSelect.appendChild(option1);
+                    
+                    const option2 = document.createElement('option');
+                    option2.value = sheet.name;
+                    option2.textContent = sheet.name;
+                    excelSheetSelect.appendChild(option2);
+                }
+            });
+        }
+    }
+    
+    async function loadExcelSheet() {
+        const sheetSelect = document.getElementById('sheetSelect');
+        const container = document.getElementById('excelDataContainer');
+        
+        if (!sheetSelect || !container) return;
+        
+        const sheetName = sheetSelect.value;
+        if (!sheetName) {
+            container.innerHTML = '<p>Please select a sheet first.</p>';
+            return;
+        }
+        
+        container.innerHTML = '<p>Loading sheet data...</p>';
+        
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await fetch(`/api/resources/${resourceId}/excel/sheet?sheet=${encodeURIComponent(sheetName)}&max_rows=1000`, {
+                credentials: 'include'
+            });
+            
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to load sheet data');
+            }
+            
+            const data = await response.json();
+            renderExcelTable(data);
+        } catch (error) {
+            container.innerHTML = `<div class="error-message">Error: ${escapeHtml(error.message)}</div>`;
+        }
+    }
+    
+    function renderExcelTable(sheetData) {
+        const container = document.getElementById('excelDataContainer');
+        if (!container || !sheetData.data || sheetData.data.length === 0) {
+            container.innerHTML = '<p>No data available in this sheet.</p>';
+            return;
+        }
+        
+        let html = `<h4>Sheet: ${escapeHtml(sheetData.sheet_name)} (${sheetData.rows} rows)</h4>`;
+        html += '<div style="overflow-x: auto; max-height: 600px; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px;">';
+        html += '<table style="width: 100%; border-collapse: collapse; font-size: 0.9em;">';
+        
+        // Header row
+        html += '<thead><tr style="background: #f3f4f6; position: sticky; top: 0;">';
+        sheetData.columns.forEach(col => {
+            html += `<th style="padding: 0.5rem; border: 1px solid #ddd; text-align: left; font-weight: 600;">${escapeHtml(String(col))}</th>`;
+        });
+        html += '</tr></thead><tbody>';
+        
+        // Data rows
+        sheetData.data.forEach((row, idx) => {
+            html += '<tr>';
+            sheetData.columns.forEach(col => {
+                const value = row[col] !== undefined && row[col] !== null ? String(row[col]) : '';
+                html += `<td style="padding: 0.5rem; border: 1px solid #ddd;">${escapeHtml(value)}</td>`;
+            });
+            html += '</tr>';
+        });
+        
+        html += '</tbody></table></div>';
+        container.innerHTML = html;
+    }
+    
+    function updateModelOptions() {
+        const providerSelect = document.getElementById('aiProviderSelect');
+        const modelSelect = document.getElementById('modelSelect');
+        const useRuleCheckbox = document.getElementById('useRuleCheckbox');
+        
+        if (!providerSelect || !modelSelect) return;
+        
+        const provider = providerSelect.value;
+        const useRule = useRuleCheckbox?.checked || false;
+        
+        // If rule is enabled, default to Gemini
+        if (useRule && provider === 'groq') {
+            providerSelect.value = 'gemini';
+            provider = 'gemini';
+        }
+        
+        // Clear and populate model options based on provider
+        modelSelect.innerHTML = '<option value="">Default (Recommended)</option>';
+        
+        if (provider === 'gemini') {
+            modelSelect.innerHTML += `
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+                <option value="gemini-2.0-flash-exp">Gemini 2.0 Flash Exp</option>
+                <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
+                <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
+            `;
+        } else if (provider === 'openrouter') {
+            modelSelect.innerHTML += `
+                <option value="openai/gpt-4o-mini">GPT-4o Mini</option>
+                <option value="openai/gpt-4o">GPT-4o</option>
+                <option value="openai/gpt-4-turbo">GPT-4 Turbo</option>
+                <option value="openai/gpt-3.5-turbo">GPT-3.5 Turbo</option>
+                <option value="anthropic/claude-3.5-sonnet">Claude 3.5 Sonnet</option>
+                <option value="anthropic/claude-3-opus">Claude 3 Opus</option>
+                <option value="google/gemini-2.0-flash-exp">Gemini 2.0 Flash Exp</option>
+                <option value="google/gemini-pro-1.5">Gemini Pro 1.5</option>
+                <option value="meta-llama/llama-3.1-70b-instruct">Llama 3.1 70B</option>
+                <option value="meta-llama/llama-3.3-70b-instruct">Llama 3.3 70B</option>
+            `;
+        } else {
+            // Groq models
+            modelSelect.innerHTML += `
+                <option value="llama-3.3-70b-versatile">Llama 3.3 70B Versatile</option>
+                <option value="llama-3.1-70b-versatile">Llama 3.1 70B Versatile</option>
+                <option value="mixtral-8x7b-32768">Mixtral 8x7B</option>
+            `;
+        }
+    }
+    
+    async function askExcelQuestion() {
+        const questionInput = document.getElementById('excelQuestionInput');
+        const sheetSelect = document.getElementById('excelSheetSelect');
+        const languageSelect = document.getElementById('excelLanguageSelect');
+        const providerSelect = document.getElementById('aiProviderSelect');
+        const modelSelect = document.getElementById('modelSelect');
+        const useRuleCheckbox = document.getElementById('useRuleCheckbox');
+        const answerDiv = document.getElementById('excelQaAnswer');
+        
+        if (!questionInput || !answerDiv) return;
+        
+        const question = questionInput.value.trim();
+        if (!question) {
+            alert('Please enter a question');
+            return;
+        }
+        
+        const sheetName = sheetSelect ? sheetSelect.value : null;
+        const language = languageSelect ? languageSelect.value : 'english';
+        const aiProvider = providerSelect ? providerSelect.value : 'groq';
+        const modelName = modelSelect && modelSelect.value ? modelSelect.value : null;
+        const useRule = useRuleCheckbox?.checked || false;
+        
+        answerDiv.innerHTML = '<p><em>Thinking...</em></p>';
+        
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await fetch(`/api/resources/${resourceId}/excel/qa`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                credentials: 'include',
+                body: JSON.stringify({
+                    question: question,
+                    sheet_name: sheetName || null,
+                    language: language,
+                    use_rule: useRule,
+                    ai_provider: aiProvider,
+                    model_name: modelName
+                })
+            });
+            
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to get AI answer');
+            }
+            
+            const data = await response.json();
+            let answerHtml = `<div class="qa-answer-content">${escapeHtml(data.answer).replace(/\n/g, '<br>')}</div>`;
+            
+            // Add info badges
+            let infoBadges = [];
+            if (data.rule_used) {
+                infoBadges.push('<span style="background: #dbeafe; color: #1e40af; padding: 0.25rem 0.5rem; border-radius: 4px; font-size: 0.85rem; margin-right: 0.5rem;">📝 Custom Rule Applied</span>');
+            }
+                    if (data.ai_provider) {
+                        let providerName = 'Groq';
+                        if (data.ai_provider === 'gemini') {
+                            providerName = 'Google Gemini';
+                        } else if (data.ai_provider === 'openrouter') {
+                            providerName = 'OpenRouter';
+                        }
+                        const modelUsed = data.model_used || 'Default';
+                        infoBadges.push(`<span style="background: #f3f4f6; color: #374151; padding: 0.25rem 0.5rem; border-radius: 4px; font-size: 0.85rem;">🤖 ${providerName} (${modelUsed})</span>`);
+                    }
+            
+            if (infoBadges.length > 0) {
+                answerHtml = `<div style="margin-bottom: 0.5rem; padding: 0.5rem; background: #f9fafb; border-left: 3px solid #667eea; border-radius: 4px; font-size: 0.85rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+                    ${infoBadges.join('')}
+                </div>` + answerHtml;
+            }
+            
+            answerDiv.innerHTML = answerHtml;
+        } catch (error) {
+            answerDiv.innerHTML = `<div class="error-message">Error: ${escapeHtml(error.message)}</div>`;
+        }
+    }
+    
+    function showRuleEditor() {
+        const modal = document.getElementById('ruleModal');
+        if (modal) {
+            modal.style.display = 'flex';
+            // Load current rule if exists
+            if (currentResource && currentResource.excel_rule) {
+                const textarea = document.getElementById('ruleTextarea');
+                if (textarea) {
+                    textarea.value = currentResource.excel_rule;
+                }
+            }
+        }
+    }
+    
+    function closeRuleEditor() {
+        const modal = document.getElementById('ruleModal');
+        if (modal) {
+            modal.style.display = 'none';
+        }
+    }
+    
+    async function saveRule() {
+        const textarea = document.getElementById('ruleTextarea');
+        if (!textarea) return;
+        
+        const rule = textarea.value.trim();
+        
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await fetch(`/api/resources/${resourceId}/excel/rule`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                credentials: 'include',
+                body: JSON.stringify({ rule: rule })
+            });
+            
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to save rule');
+            }
+            
+            const data = await response.json();
+            alert('Rule saved successfully!');
+            
+            // Update current resource and reload
+            if (currentResource) {
+                currentResource.excel_rule = data.rule;
+            }
+            
+            // Update rule status display
+            if (data.rule) {
+                document.getElementById('ruleStatus').style.display = 'block';
+                document.getElementById('ruleStatusText').textContent = 'Custom rule is active';
+                document.getElementById('ruleStatusText').style.color = '#059669';
+            } else {
+                document.getElementById('ruleStatus').style.display = 'block';
+                document.getElementById('ruleStatusText').textContent = 'No custom rule set';
+                document.getElementById('ruleStatusText').style.color = '#6b7280';
+            }
+            
+            closeRuleEditor();
+        } catch (error) {
+            alert('Error saving rule: ' + error.message);
+        }
+    }
+    
+    function clearRule() {
+        const textarea = document.getElementById('ruleTextarea');
+        if (textarea) {
+            textarea.value = '';
+        }
+    }
+    
+    function loadDefaultRule() {
+        const defaultRule = `You are a senior data engineer writing SQL logic for business validation rules.
+
+You have an Excel file with business rules defined in rows. Each row defines a specific business rule, with columns such as:
+- Step# or Spec (e.g. "5.2.2")
+- What we do
+- How we do
+- Business Use Case
+- Explanation
+- Sample Output
+- Category (if present)
+- Any other helper columns
+
+When given a Step# or question, your task is to:
+1. Automatically read the row for that Step# from the Excel.
+2. Understand the intent based on "What we do" and "How we do".
+3. Write a detailed, well-commented SQL query that implements that logic.
+4. Suggest possible column names from realistic data tables (like GeneralJournalEntry, UserMaster, VoucherHeader, AnomalyScores, Attachments, etc.).
+5. Adjust for potential naming variations (e.g. CreatedBy vs created_by, JournalNum vs journal_number).
+6. Include full reasoning in comments — what each step is doing, and why.
+
+Follow this structure exactly:
+
+------------------------------------
+-- 🧩 Rule <STEP#> - <What we do summary>
+-- Purpose: <What we do>
+-- Logic Overview: <How we do>
+-- Sample Output: <Sample Output (if available)>
+------------------------------------
+WITH BaseData AS (
+    -- 1️⃣ Select base transactions (core dataset for this rule)
+    SELECT ...
+    FROM ...
+),
+FilteredData AS (
+    -- 2️⃣ Apply rule-specific filters based on "How we do"
+    SELECT ...
+    FROM BaseData b
+    LEFT JOIN ...
+    WHERE ...
+),
+CalculatedData AS (
+    -- 3️⃣ Perform aggregations, thresholds, or comparisons
+    SELECT ...
+    FROM FilteredData
+    GROUP BY ...
+)
+-- 4️⃣ Final Output (based on "Sample Output")
+SELECT ...
+FROM CalculatedData
+ORDER BY ...;
+
+------------------------------------
+-- 🔍 Additional Notes:
+-- • Adjust column names dynamically (CreatedBy vs created_by)
+-- • Adjust table names if different schema used
+-- • Use aliases and comments to maintain readability
+-- • Sample Output column guides which fields to display
+------------------------------------`;
+        
+        const textarea = document.getElementById('ruleTextarea');
+        if (textarea) {
+            textarea.value = defaultRule;
+        }
+    }
+    
+    async function deleteResource() {
+        if (!confirm('Delete this resource? This action cannot be undone.')) return;
+        
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await apiClient.deleteResource(resourceId);
+            
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to delete resource');
+            }
+            
+            window.location.href = '/resources';
+        } catch (error) {
+            alert('Error deleting resource: ' + error.message);
+        }
+    }
+    
+    function initResource() {
+        if (typeof api === 'undefined' && typeof window.api === 'undefined') {
+            setTimeout(initResource, 50);
+            return;
+        }
+        loadResource();
+    }
+    
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initResource);
+    } else {
+        initResource();
+    }
+</script>
+
+{% endblock %}
+

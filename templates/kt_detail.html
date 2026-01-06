@@ -1,0 +1,583 @@
+{% extends "base.html" %}
+
+{% block title %}KT Detail - BrainChain{% endblock %}
+
+{% block content %}
+<div class="kt-detail-container">
+    <div id="ktContent">
+        <p>Loading...</p>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const ktId = {{ kt_id }};
+    let currentKt = null;
+    let currentAiLanguage = 'english';
+    let selectedAiLanguage = 'kt';
+    
+    // Escape HTML to prevent XSS
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+    
+    function formatInlineMarkdown(text) {
+        if (!text) return '';
+        return escapeHtml(text)
+            .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+            .replace(/`([^`]+)`/g, '<code>$1</code>')
+            .replace(/\$([^\n<]+)/g, '<code class="command">$1</code>');
+    }
+    
+    function markdownToHtml(markdown) {
+        if (!markdown) return '';
+        
+        const lines = (markdown || '').split('\n');
+        const result = [];
+        let listType = null; // 'ul' or 'ol'
+        
+        const closeList = () => {
+            if (listType) {
+                result.push(listType === 'ol' ? '</ol>' : '</ul>');
+                listType = null;
+            }
+        };
+        
+        lines.forEach((rawLine) => {
+            const line = rawLine.trim();
+            
+            const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
+            if (headingMatch) {
+                closeList();
+                const level = Math.min(headingMatch[1].length, 6);
+                const content = formatInlineMarkdown(headingMatch[2]);
+                result.push(`<h${level}>${content}</h${level}>`);
+                return;
+            }
+            
+            if (/^[-*]\s+/.test(line)) {
+                if (listType !== 'ul') {
+                    closeList();
+                    result.push('<ul>');
+                    listType = 'ul';
+                }
+                const content = formatInlineMarkdown(line.replace(/^[-*]\s+/, ''));
+                result.push(`<li>${content}</li>`);
+            } else if (/^\d+\.\s+/.test(line)) {
+                if (listType !== 'ol') {
+                    closeList();
+                    result.push('<ol>');
+                    listType = 'ol';
+                }
+                const content = formatInlineMarkdown(line.replace(/^\d+\.\s+/, ''));
+                result.push(`<li>${content}</li>`);
+            } else if (line) {
+                closeList();
+                const formatted = formatInlineMarkdown(line);
+                if (formatted.startsWith('<strong>') && formatted.endsWith('</strong>')) {
+                    result.push(`<p class="section-header">${formatted}</p>`);
+                } else {
+                    result.push(`<p>${formatted}</p>`);
+                }
+            } else {
+                closeList();
+                result.push('<br>');
+            }
+        });
+        
+        closeList();
+        return result.join('');
+    }
+    
+    function formatLanguage(language) {
+        if (language === 'roman_urdu') return 'Roman Urdu';
+        if (language === 'mixed') return 'Mixed (English + Roman Urdu)';
+        return 'English';
+    }
+    
+    function getSelectedAiLanguage() {
+        const select = document.getElementById('aiLanguageSelect');
+        if (!select) {
+            if (selectedAiLanguage === 'kt') {
+                return currentKt?.language || currentAiLanguage || 'english';
+            }
+            return selectedAiLanguage || currentAiLanguage || 'english';
+        }
+        const value = select.value;
+        if (value === 'kt') {
+            return currentKt?.language || 'english';
+        }
+        return value || (currentKt?.language || 'english');
+    }
+    
+    function setupAiLanguageControls(languageLabel, ktLanguage) {
+        const select = document.getElementById('aiLanguageSelect');
+        if (!select) return;
+        
+        const defaultOption = select.querySelector('option[value="kt"]');
+        if (defaultOption) {
+            defaultOption.textContent = `Use KT Preference (${languageLabel})`;
+        }
+        
+        const effectiveLanguage = ktLanguage || 'english';
+        if (!['kt', 'english', 'roman_urdu', 'mixed'].includes(selectedAiLanguage)) {
+            selectedAiLanguage = 'kt';
+        }
+        select.value = selectedAiLanguage;
+        currentAiLanguage = selectedAiLanguage === 'kt' ? effectiveLanguage : selectedAiLanguage;
+        
+        select.addEventListener('change', () => {
+            const selectedValue = select.value;
+            selectedAiLanguage = selectedValue;
+            currentAiLanguage = selectedValue === 'kt' ? (currentKt?.language || 'english') : selectedValue;
+        });
+    }
+    
+    function renderAiSections(aiData) {
+        const structuredBox = document.getElementById('aiStructuredNotes');
+        const summaryBox = document.getElementById('aiSummaryBox');
+        const keyPointsBox = document.getElementById('aiKeyPointsBox');
+        const risksBox = document.getElementById('aiRisksBox');
+        
+        if (!structuredBox) return;
+        
+        if (aiData && aiData.structured_notes) {
+            structuredBox.innerHTML = markdownToHtml(aiData.structured_notes);
+        } else {
+            structuredBox.innerHTML = '<p>No AI notes yet. Click "Regenerate AI Output" to create them.</p>';
+        }
+        
+        if (summaryBox) {
+            if (aiData && aiData.summary) {
+                summaryBox.innerHTML = markdownToHtml(aiData.summary);
+            } else {
+                summaryBox.innerHTML = '<p>No summary available yet. Click "Regenerate AI Output" to create one.</p>';
+            }
+        }
+        
+        if (keyPointsBox) {
+            if (aiData && Array.isArray(aiData.key_points) && aiData.key_points.length) {
+                keyPointsBox.innerHTML = '<ul>' + aiData.key_points.map(point => `<li>${formatInlineMarkdown(point)}</li>`).join('') + '</ul>';
+            } else {
+                keyPointsBox.innerHTML = '<p>No key points captured.</p>';
+            }
+        }
+        
+        if (risksBox) {
+            if (aiData && Array.isArray(aiData.risks) && aiData.risks.length) {
+                risksBox.innerHTML = '<ul>' + aiData.risks.map(risk => `<li>${formatInlineMarkdown(risk)}</li>`).join('') + '</ul>';
+            } else {
+                risksBox.innerHTML = '<p>No risks or considerations identified.</p>';
+            }
+        }
+    }
+    
+    async function loadKT() {
+        try {
+            const response = await api.getKT(ktId);
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({ error: 'Unknown error' }));
+                throw new Error(errorData.error || `HTTP ${response.status}: ${response.statusText}`);
+            }
+            
+            const data = await response.json();
+            const kt = data.kt;
+            const previousKtId = currentKt ? currentKt.id : null;
+            currentKt = kt;
+            if (previousKtId !== kt.id) {
+                selectedAiLanguage = 'kt';
+            }
+            currentAiLanguage = selectedAiLanguage === 'kt'
+                ? (kt.language || 'english')
+                : selectedAiLanguage;
+            
+            let aiData = kt.ai_summary_parsed || null;
+            if (!aiData && kt.ai_summary) {
+                try {
+                    aiData = JSON.parse(kt.ai_summary);
+                } catch (e) {
+                    aiData = null;
+                }
+            }
+            
+            const languageLabel = formatLanguage(kt.language);
+            const metaPieces = [];
+            if (kt.project) metaPieces.push(`<span><strong>Project:</strong> ${escapeHtml(kt.project)}</span>`);
+            if (kt.category) metaPieces.push(`<span><strong>Category:</strong> ${escapeHtml(kt.category)}</span>`);
+            if (kt.meeting_date) metaPieces.push(`<span><strong>Meeting Date:</strong> ${new Date(kt.meeting_date).toLocaleDateString()}</span>`);
+            if (kt.tags && kt.tags.length) metaPieces.push(`<span><strong>Tags:</strong> ${kt.tags.map(tag => escapeHtml(tag)).join(', ')}</span>`);
+            metaPieces.push(`<span><strong>Language:</strong> ${languageLabel}</span>`);
+            metaPieces.push(`<span><strong>Created:</strong> ${kt.created_at ? new Date(kt.created_at).toLocaleString() : 'N/A'}</span>`);
+            const metaHtml = metaPieces.join('');
+            
+            const rawContentHtml = escapeHtml(kt.raw_content || '').replace(/\n/g, '<br>');
+            
+            const actionItemsHtml = (kt.action_items && kt.action_items.length > 0)
+                ? kt.action_items.map(item => {
+                    const assigned = item.assigned_to ? `<span class="assigned-to">Assigned to: ${formatInlineMarkdown(item.assigned_to)}</span>` : '';
+                    const due = item.due_date ? `<span class="due-date">Due: ${new Date(item.due_date).toLocaleDateString()}</span>` : '';
+                    return `
+                        <div class="action-item">
+                            <input type="checkbox" ${item.status === 'completed' ? 'checked' : ''} onchange="if(typeof updateActionItem === 'function') updateActionItem(${item.id}, this.checked);">
+                            <span class="${item.status === 'completed' ? 'completed' : ''}">${formatInlineMarkdown(item.description || '')}</span>
+                            ${assigned}${due}
+                        </div>
+                    `;
+                }).join('') : '<p>No action items found. Click "Regenerate AI Output" to create action items automatically.</p>';
+            
+            document.getElementById('ktContent').innerHTML = `
+                <div class="kt-detail-header">
+                    <h1>${escapeHtml(kt.title || 'Untitled')}</h1>
+                    <div class="kt-actions-bar">
+                        <button onclick="if(typeof exportKT === 'function') exportKT('pdf');" class="btn-secondary">Export PDF</button>
+                        <button onclick="if(typeof exportKT === 'function') exportKT('markdown');" class="btn-secondary">Export MD</button>
+                        <button onclick="if(typeof exportKT === 'function') exportKT('csv');" class="btn-secondary">Export CSV</button>
+                        <button onclick="if(typeof editKT === 'function') editKT();" class="btn-secondary">Edit</button>
+                        <button onclick="if(typeof deleteKT === 'function') deleteKT();" class="btn-danger">Delete</button>
+                    </div>
+                </div>
+                
+                <div class="kt-meta-info">
+                    ${metaHtml || '<span>No metadata available.</span>'}
+                </div>
+                
+                <div class="kt-section">
+                    <h2>Raw Content</h2>
+                    <div class="kt-content-box">${rawContentHtml || '<p>No raw content available.</p>'}</div>
+                </div>
+                
+                <div class="kt-section">
+                    <div class="kt-section-header">
+                        <h2>AI Structured Notes</h2>
+                        <div class="ai-controls">
+                            <label for="aiLanguageSelect" class="ai-language-label">AI Output</label>
+                            <select id="aiLanguageSelect" class="ai-language-select">
+                                <option value="kt">Use KT Preference</option>
+                                <option value="english">English</option>
+                                <option value="roman_urdu">Roman Urdu</option>
+                                <option value="mixed">Mixed (English + Roman Urdu)</option>
+                            </select>
+                            <button onclick="if(typeof generateSummary === 'function') generateSummary();" class="btn-primary" id="generateSummaryBtn">Generate AI Summary</button>
+                        </div>
+                    </div>
+                    <div class="kt-content-box" id="aiStructuredNotes">
+                        ${aiData && aiData.structured_notes ? markdownToHtml(aiData.structured_notes) : '<p>No AI notes yet. Click "Generate AI Summary" to create structured notes, summary, and action items.</p>'}
+                    </div>
+                    <div class="kt-subsection">
+                        <h3>Summary</h3>
+                        <div class="kt-content-box" id="aiSummaryBox"></div>
+                    </div>
+                    <div class="kt-subsection">
+                        <h3>Key Takeaways</h3>
+                        <div class="kt-content-box" id="aiKeyPointsBox"></div>
+                    </div>
+                    <div class="kt-subsection">
+                        <h3>Risks & Considerations</h3>
+                        <div class="kt-content-box" id="aiRisksBox"></div>
+                    </div>
+                </div>
+                
+                <div class="kt-section">
+                    <h2>Action Items</h2>
+                    <div id="actionItemsList">
+                        ${actionItemsHtml}
+                    </div>
+                    <button onclick="if(typeof showAddActionItem === 'function') showAddActionItem();" class="btn-secondary">+ Add Action Item</button>
+                </div>
+                
+                <div class="kt-section">
+                    <h2>Linked Resources</h2>
+                    <div id="ktResourcesList">
+                        <p>Loading resources...</p>
+                    </div>
+                    <button onclick="if(typeof showAttachResource === 'function') showAttachResource();" class="btn-secondary">+ Attach Resource</button>
+                </div>
+                
+                <div class="kt-section">
+                    <h2>AI Q&A</h2>
+                    <div class="qa-container">
+                        <input type="text" id="questionInput" placeholder="Ask a question about this KT..." class="qa-input">
+                        <button onclick="if(typeof askQuestion === 'function') askQuestion();" class="btn-primary">Ask</button>
+                    </div>
+                    <div id="qaAnswer" class="qa-answer"></div>
+                </div>
+            `;
+            
+            setupAiLanguageControls(languageLabel, kt.language);
+            renderAiSections(aiData);
+            loadKTResources();
+        } catch (error) {
+            console.error('Error loading KT:', error);
+            const errorMsg = error.message || 'Unknown error occurred';
+            document.getElementById('ktContent').innerHTML = `
+                <div class="error-message" style="padding: 2rem; margin: 2rem 0;">
+                    <h2>Error Loading KT</h2>
+                    <p><strong>Error:</strong> ${escapeHtml(errorMsg)}</p>
+                    <p>KT ID: ${ktId}</p>
+                    <button onclick="loadKT()" class="btn-primary" style="margin-top: 1rem;">Retry</button>
+                    <a href="/kt/all" class="btn-secondary" style="margin-top: 1rem; margin-left: 0.5rem;">Back to All KTs</a>
+                </div>
+            `;
+        }
+    }
+    
+    async function generateSummary() {
+        try {
+            const structuredBox = document.getElementById('aiStructuredNotes');
+            if (structuredBox) {
+                structuredBox.innerHTML = '<p>Regenerating AI output...</p>';
+            }
+            const button = document.getElementById('generateSummaryBtn');
+            if (button) {
+                button.disabled = true;
+                button.textContent = 'Generating...';
+            }
+            const language = getSelectedAiLanguage();
+            currentAiLanguage = language;
+            const response = await api.summarizeKT(ktId, language);
+            if (!response.ok) {
+                throw new Error(`Failed to regenerate AI output: ${response.status}`);
+            }
+            await loadKT();
+        } catch (error) {
+            console.error('Error generating summary:', error);
+            alert('Error generating AI output. Please try again.');
+        } finally {
+            const button = document.getElementById('generateSummaryBtn');
+            if (button) {
+                button.disabled = false;
+                button.textContent = 'Generate AI Summary';
+            }
+        }
+    }
+    
+    function exportKT(format) {
+        window.location.href = `/api/kt/${ktId}/export?format=${format}`;
+    }
+    
+    function editKT() {
+        window.location.href = `/kt/${ktId}/edit`;
+    }
+    
+    async function deleteKT() {
+        if (confirm('Are you sure you want to delete this KT?')) {
+            try {
+                const response = await api.deleteKT(ktId);
+                if (response.ok) {
+                    window.location.href = '/kt/all';
+                }
+            } catch (error) {
+                alert('Error deleting KT');
+            }
+        }
+    }
+    
+    async function updateActionItem(itemId, completed) {
+        try {
+            const response = await api.updateActionItem(itemId, {
+                status: completed ? 'completed' : 'pending'
+            });
+            loadKT();
+        } catch (error) {
+            alert('Error updating action item');
+        }
+    }
+    
+    function showAddActionItem() {
+        const description = prompt('Enter action item description:');
+        if (description) {
+            api.createActionItem(ktId, { description }).then(() => loadKT());
+        }
+    }
+    
+    async function askQuestion() {
+        const question = document.getElementById('questionInput').value;
+        if (!question) return;
+        
+        const answerDiv = document.getElementById('qaAnswer');
+        answerDiv.innerHTML = '<p>Thinking...</p>';
+        
+        try {
+            const language = getSelectedAiLanguage();
+            const response = await api.askQuestion(ktId, question, language);
+            if (!response.ok) {
+                throw new Error(`Failed to get answer: ${response.status}`);
+            }
+            
+            const data = await response.json();
+            const answer = data.answer || 'No answer provided.';
+            
+            // Convert markdown to HTML and display
+            answerDiv.innerHTML = markdownToHtml(answer);
+        } catch (error) {
+            console.error('Error getting answer:', error);
+            answerDiv.innerHTML = `<p class="error-message">Error: ${escapeHtml(error.message || 'Failed to get answer')}</p>`;
+        }
+    }
+    
+    // Wait for api.js to load before calling loadKT
+    function initKT() {
+        if (typeof api !== 'undefined') {
+            loadKT();
+        } else {
+            // Wait a bit and try again
+            setTimeout(function() {
+                if (typeof api !== 'undefined') {
+                    loadKT();
+                } else {
+                    document.getElementById('ktContent').innerHTML = `
+                        <div class="error-message" style="padding: 2rem; margin: 2rem 0;">
+                            <h2>Error Loading Page</h2>
+                            <p>API library failed to load. Please refresh the page.</p>
+                            <button onclick="window.location.reload()" class="btn-primary" style="margin-top: 1rem;">Refresh Page</button>
+                        </div>
+                    `;
+                }
+            }, 100);
+        }
+    }
+    
+    async function loadKTResources() {
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await apiClient.getKTResources(ktId);
+            
+            if (!response.ok) {
+                throw new Error('Failed to load resources');
+            }
+            
+            const data = await response.json();
+            const resources = data.resources || [];
+            renderKTResources(resources);
+        } catch (error) {
+            console.error('Error loading resources:', error);
+            document.getElementById('ktResourcesList').innerHTML = 
+                `<p class="error-message">Error loading resources: ${escapeHtml(error.message)}</p>`;
+        }
+    }
+    
+    function renderKTResources(resources) {
+        const container = document.getElementById('ktResourcesList');
+        
+        if (resources.length === 0) {
+            container.innerHTML = '<p>No resources attached. Click "+ Attach Resource" to link resources to this KT.</p>';
+            return;
+        }
+        
+        const typeLabels = {
+            'link': 'Link',
+            'credential': 'Credential',
+            'apikey': 'API Key',
+            'file': 'File',
+            'note': 'Note'
+        };
+        
+        container.innerHTML = resources.map(resource => {
+            let preview = '';
+            if (resource.resource_type === 'link' && resource.url) {
+                preview = `<a href="${escapeHtml(resource.url)}" target="_blank" rel="noopener">${escapeHtml(resource.url)}</a>`;
+            } else if (resource.resource_type === 'file' && resource.filename) {
+                preview = `📎 ${escapeHtml(resource.filename)}`;
+            } else if (resource.resource_type === 'note' && resource.note_content) {
+                const notePreview = resource.note_content.substring(0, 50);
+                preview = escapeHtml(notePreview) + (resource.note_content.length > 50 ? '...' : '');
+            } else if (resource.resource_type === 'credential') {
+                preview = '🔐 Credential';
+            } else if (resource.resource_type === 'apikey') {
+                preview = '🔑 API Key';
+            }
+            
+            return `
+                <div class="kt-card" style="margin-bottom: 0.75rem;">
+                    <div class="kt-card-header">
+                        <h4>
+                            <span class="resource-type-badge resource-type-${resource.resource_type}">${typeLabels[resource.resource_type] || resource.resource_type}</span>
+                            <a href="/resources/${resource.id}">${escapeHtml(resource.title)}</a>
+                        </h4>
+                    </div>
+                    ${preview ? `<div class="resource-preview">${preview}</div>` : ''}
+                    <div class="kt-card-actions">
+                        <button onclick="detachResource(${resource.id})" class="btn-danger btn-sm">Detach</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+    
+    async function showAttachResource() {
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await apiClient.getAllResources();
+            
+            if (!response.ok) {
+                throw new Error('Failed to load available resources');
+            }
+            
+            const data = await response.json();
+            const allResources = data.resources || [];
+            
+            // Get already attached resource IDs
+            const currentResources = await apiClient.getKTResources(ktId);
+            const currentData = await currentResources.json();
+            const attachedIds = new Set((currentData.resources || []).map(r => r.id));
+            
+            const availableResources = allResources.filter(r => !attachedIds.has(r.id));
+            
+            if (availableResources.length === 0) {
+                alert('No available resources to attach. Create a resource first.');
+                return;
+            }
+            
+            const resourceList = availableResources.map(r => 
+                `${r.id}: ${r.title} (${r.resource_type})`
+            ).join('\n');
+            
+            const resourceId = prompt(`Available resources:\n\n${resourceList}\n\nEnter resource ID to attach:`, '');
+            
+            if (!resourceId) return;
+            
+            const attachResponse = await apiClient.attachResourceToKT(ktId, parseInt(resourceId));
+            
+            if (!attachResponse.ok) {
+                const error = await attachResponse.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to attach resource');
+            }
+            
+            loadKTResources();
+        } catch (error) {
+            alert('Error attaching resource: ' + error.message);
+        }
+    }
+    
+    async function detachResource(resourceId) {
+        if (!confirm('Detach this resource from the KT?')) return;
+        
+        try {
+            const apiClient = (typeof api !== 'undefined') ? api : window.api;
+            const response = await apiClient.detachResourceFromKT(ktId, resourceId);
+            
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.error || 'Failed to detach resource');
+            }
+            
+            loadKTResources();
+        } catch (error) {
+            alert('Error detaching resource: ' + error.message);
+        }
+    }
+    
+    // Initialize when DOM is ready
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initKT);
+    } else {
+        // DOM already loaded, but wait for scripts
+        setTimeout(initKT, 50);
+    }
+</script>
+{% endblock %}
+
